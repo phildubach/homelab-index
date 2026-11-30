@@ -1,0 +1,40 @@
+title: Home Lab
+theme: catppuccin-mocha
+poll_interval: 60
+root:
+  name: Home
+  items:
+    - type: link
+      name: Main Router
+      url: http://192.168.1.1
+      icon: mdi:router-network
+      description: Network gateway
+
+    - type: link
+      name: Home Assistant
+      url: http://192.168.1.10:8123
+      icon: mdi:home-automation
+
+    - type: category
+      name: Tasmota
+      icon: mdi:lightbulb
+      items:
+        - type: link
+          name: Kitchen Outlet
+          url: http://192.168.1.50
+          description: Kitchen bench outlet
+
+        - type: link
+          name: Workshop Outlet
+          url: http://192.168.1.51
+
+    - type: link_checked
+      name: Example Health Check
+      url: http://192.168.1.20
+      health_url: http://192.168.1.20/health
+      poll_interval: 30
+
+    - type: category
+      name: Servers
+      icon: mdi:server
+      items: []

@@ -1,0 +1,14 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: #4c4f69;
+  background: #eff1f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+:root[data-theme="catppuccin-frappe"] { color: #c6d0f5; background: #303446; color-scheme: dark; }
+:root[data-theme="catppuccin-macchiato"] { color: #cad3f5; background: #24273a; color-scheme: dark; }
+:root[data-theme="catppuccin-mocha"] { color: #cdd6f4; background: #1e1e2e; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input { font: inherit; }
+button { cursor: pointer; }

@@ -1,0 +1,6 @@
+/config/
+/homelab-index
+/index
+web/node_modules/
+web/dist/
+*.tmp

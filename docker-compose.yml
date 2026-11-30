@@ -1,0 +1,8 @@
+services:
+  homelab-index:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/config
+    restart: unless-stopped

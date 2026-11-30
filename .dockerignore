@@ -1,0 +1,4 @@
+.git
+config
+web/node_modules
+web/dist
