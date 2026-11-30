@@ -618,6 +618,11 @@ main {
   color: var(--text-muted);
 }
 
+.empty-state {
+  margin: 24px 0;
+  color: var(--text-muted);
+}
+
 /* Editing uses wider cards on large screens so names and controls stay readable. */
 .editing .grid {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

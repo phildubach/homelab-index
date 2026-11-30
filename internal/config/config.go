@@ -38,7 +38,7 @@ type Category struct {
 	ID    string `yaml:"-" json:"id"`
 	Name  string `yaml:"name" json:"name"`
 	Icon  string `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Items []Item `yaml:"items,omitempty" json:"items,omitempty"`
+	Items []Item `yaml:"items,omitempty" json:"items"`
 }
 
 func Load(path string) (Document, error) {
@@ -98,6 +98,9 @@ func Normalize(doc Document) Document {
 
 	doc.Root.Name = strings.TrimSpace(doc.Root.Name)
 	doc.Root.Icon = strings.TrimSpace(doc.Root.Icon)
+	if doc.Root.Items == nil {
+		doc.Root.Items = []Item{}
+	}
 
 	used := map[string]bool{}
 	allocateID := func(base string) string {

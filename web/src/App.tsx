@@ -18,7 +18,7 @@ interface Category {
   id: string
   name: string
   icon?: string
-  items: Item[]
+  items?: Item[]
 }
 
 interface Config {
@@ -429,6 +429,7 @@ function App() {
 
   const found = path ? findCategory(config.root, path) : null
   const current = found?.category || config.root
+  const currentItems = current.items || []
   const trail = found?.trail || []
   const defaultPollInterval = config.poll_interval || 60
 
@@ -438,7 +439,7 @@ function App() {
       if (cat.id === current.id) return { ...cat, items }
       return {
         ...cat,
-        items: cat.items.map(item =>
+        items: (cat.items || []).map(item =>
           item.type === 'category'
             ? { ...item, items: replace({ id: item.id, name: item.name, icon: item.icon, items: item.items || [] }).items }
             : item
@@ -449,7 +450,7 @@ function App() {
   }
 
   const move = (index: number, delta: number) => {
-    const items = [...current.items]
+    const items = [...currentItems]
     const target = index + delta
     if (target < 0 || target >= items.length) return
     ;[items[index], items[target]] = [items[target], items[index]]
@@ -458,15 +459,15 @@ function App() {
 
   const remove = (item: Item) => {
     if (!confirm(`Remove “${item.name}”?`)) return
-    save(replaceItems(current.items.filter(entry => entry.id !== item.id)))
+    save(replaceItems(currentItems.filter(entry => entry.id !== item.id)))
       .catch(err => setError(err instanceof Error ? err.message : 'Save failed'))
   }
 
   const upsert = (draft: Item) => {
     const editIndex = dialog?.index
     const items = editIndex !== undefined
-      ? current.items.map((item, idx) => idx === editIndex ? draft : item)
-      : [...current.items, draft]
+      ? currentItems.map((item, idx) => idx === editIndex ? draft : item)
+      : [...currentItems, draft]
     save(replaceItems(items))
       .then(() => setDialog(null))
       .catch(err => setError(err instanceof Error ? err.message : 'Save failed'))
@@ -601,34 +602,40 @@ function App() {
               </div>
             )}
 
-            <div className="grid">
-              {current.items.map((item, index) => (
-                <article className={item.type === 'category' ? 'card category-card' : 'card link-card'} key={item.id}>
-                  {(item.type === 'link' || item.type === 'link_checked') && !editing ? (
-                    <a className="card-main" href={item.url}>
-                      <CardIcon item={item} icons={icons} status={healthStatus(item)} />
-                      <CardText item={item} />
-                    </a>
-                  ) : (
-                    <button
-                      className="card-main"
-                      onClick={() => item.type === 'category' ? navigate(item.id) : setDialog({ type: item.type, item, index })}
-                    >
-                      <CardIcon item={item} icons={icons} status={healthStatus(item)} />
-                      <CardText item={item} />
-                    </button>
-                  )}
-                  {editing && (
-                    <div className="item-actions">
-                      <button title="Move up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
-                      <button title="Move down" disabled={index === current.items.length - 1} onClick={() => move(index, 1)}>↓</button>
-                      <button onClick={() => setDialog({ type: item.type, item, index })}>Edit</button>
-                      <button className="danger" onClick={() => remove(item)}>Remove</button>
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
+            {currentItems.length > 0 ? (
+              <div className="grid">
+                {currentItems.map((item, index) => (
+                  <article className={item.type === 'category' ? 'card category-card' : 'card link-card'} key={item.id}>
+                    {(item.type === 'link' || item.type === 'link_checked') && !editing ? (
+                      <a className="card-main" href={item.url}>
+                        <CardIcon item={item} icons={icons} status={healthStatus(item)} />
+                        <CardText item={item} />
+                      </a>
+                    ) : (
+                      <button
+                        className="card-main"
+                        onClick={() => item.type === 'category' ? navigate(item.id) : setDialog({ type: item.type, item, index })}
+                      >
+                        <CardIcon item={item} icons={icons} status={healthStatus(item)} />
+                        <CardText item={item} />
+                      </button>
+                    )}
+                    {editing && (
+                      <div className="item-actions">
+                        <button title="Move up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
+                        <button title="Move down" disabled={index === currentItems.length - 1} onClick={() => move(index, 1)}>↓</button>
+                        <button onClick={() => setDialog({ type: item.type, item, index })}>Edit</button>
+                        <button className="danger" onClick={() => remove(item)}>Remove</button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="empty-state">
+                {editing ? 'No entries here yet. Add a link or category above.' : 'No entries yet. Click the pencil icon in the header to add links or categories.'}
+              </p>
+            )}
           </>
         )}
 

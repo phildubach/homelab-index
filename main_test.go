@@ -21,6 +21,31 @@ func testStaticFS() fstest.MapFS {
 	}
 }
 
+func TestAPIConfigAlwaysIncludesRootItemsArray(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), config.Default(), testStaticFS(), nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	rec := httptest.NewRecorder()
+	srv.routes().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var payload struct {
+		Root struct {
+			Items []json.RawMessage `json:"items"`
+		} `json:"root"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if payload.Root.Items == nil {
+		t.Fatalf("expected non-nil root.items array in /api/config response, got: %s", rec.Body.String())
+	}
+}
+
 func TestUnknownAPIReturnsJSON404(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
