@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -189,5 +191,91 @@ func TestCheckURLFallsBackFromHeadToGet(t *testing.T) {
 	srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), config.Default(), testStaticFS(), target.Client())
 	if !srv.checkURL(ctx, target.URL) {
 		t.Fatalf("expected HEAD 405 -> GET 200 fallback to report healthy")
+	}
+}
+
+func TestCustomCACertificateUploadAndDelete(t *testing.T) {
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer tlsSrv.Close()
+
+	certPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: tlsSrv.Certificate().Raw,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfgPath := filepath.Join(t.TempDir(), "index.yaml")
+	srv := newServer(ctx, cfgPath, config.Default(), testStaticFS(), nil)
+	handler := srv.routes()
+
+	// Before uploading the CA cert, the self-signed TLS server must fail verification.
+	if srv.checkURL(ctx, tlsSrv.URL) {
+		t.Fatalf("expected untrusted TLS server to fail before uploading CA")
+	}
+
+	// Upload the CA certificate.
+	uploadReq := httptest.NewRequest(http.MethodPost, "/api/certs?name=caddy-root.crt", bytes.NewReader(certPEM))
+	uploadRec := httptest.NewRecorder()
+	handler.ServeHTTP(uploadRec, uploadReq)
+	if uploadRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on upload, got %d: %s", uploadRec.Code, uploadRec.Body.String())
+	}
+
+	var certs []CertInfo
+	if err := json.Unmarshal(uploadRec.Body.Bytes(), &certs); err != nil {
+		t.Fatalf("invalid certs JSON: %v", err)
+	}
+	if len(certs) != 1 || certs[0].Name != "caddy-root.crt" {
+		t.Fatalf("unexpected certs after upload: %+v", certs)
+	}
+
+	// Now the TLS health check must succeed using the reloaded custom CA pool.
+	if !srv.checkURL(ctx, tlsSrv.URL) {
+		t.Fatalf("expected TLS server to pass after uploading CA")
+	}
+
+	// Deleting the CA must revoke trust again.
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/certs/caddy-root.crt", nil)
+	delRec := httptest.NewRecorder()
+	handler.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on delete, got %d: %s", delRec.Code, delRec.Body.String())
+	}
+	if srv.checkURL(ctx, tlsSrv.URL) {
+		t.Fatalf("expected TLS server to fail after deleting CA")
+	}
+}
+
+func TestUploadCertValidation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), config.Default(), testStaticFS(), nil)
+	handler := srv.routes()
+
+	// Invalid PEM rejected.
+	req := httptest.NewRequest(http.MethodPost, "/api/certs?name=bad.crt", strings.NewReader("not a cert"))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid PEM, got %d", rec.Code)
+	}
+
+	// Private key rejected.
+	keyPEM := "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+	req = httptest.NewRequest(http.MethodPost, "/api/certs?name=key.pem", strings.NewReader(keyPEM))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "private key") {
+		t.Fatalf("expected 400 rejecting private key, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Path sanitization strips directory traversal.
+	if got := sanitizeCertName("../../Caddy Root.cer"); got != "Caddy-Root.crt" {
+		t.Fatalf("unexpected sanitized name: %q", got)
 	}
 }

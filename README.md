@@ -70,7 +70,14 @@ root:
 
 IDs are generated automatically from entry names and are not stored in YAML. Icon names use `mdi:<icon-name>` (from Material Design Icons, e.g. `mdi:router-network`, `mdi:lightbulb`, `mdi:home-automation`, `mdi:server`, `mdi:nas`, `mdi:lan`, `mdi:devices`); missing or unknown names render as a letter fallback.
 
-The header provides quick search (click the magnifying glass or press `/`) and an edit mode (pencil icon). The visual editor can add, edit, reorder, and remove entries, adjust global settings (title, root breadcrumb label, default poll interval, and Catppuccin theme), import and export YAML, and reload a directly edited file. Imports and edits are validated and written atomically.
+The header provides quick search (click the magnifying glass or press `/`) and an edit mode (pencil icon). The visual editor can add, edit, reorder, and remove entries, adjust global settings (title, root breadcrumb label, default poll interval, and Catppuccin theme), manage trusted CA certificates, import and export YAML, and reload a directly edited file. Imports and edits are validated and written atomically.
+
+## Custom CA Certificates (HTTPS Health Checks)
+
+If your homelab services use HTTPS signed by an internal CA (such as Caddy's local CA), `homelab-index` automatically trusts any PEM `.crt` / `.pem` files in `/config/ca/` (appended to the system CA pool):
+
+- **Via the UI**: Open Edit mode → **Settings** → **Upload CA** to upload your CA certificate (for example Caddy's `root.crt`). Uploaded certificates are stored in `/config/ca/` and persist across container restarts.
+- **Via Docker volume**: Mount your CA certificate directly into `/config/ca/` (e.g. `- ./caddy/pki/authorities/local/root.crt:/config/ca/caddy.crt:ro`).
 
 ## Backup
 

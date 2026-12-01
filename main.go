@@ -28,10 +28,12 @@ type LinkStatus struct {
 }
 
 type Server struct {
-	configPath string
-	httpClient *http.Client
-	staticFS   fs.FS
-	pollCtx    context.Context
+	configPath   string
+	customClient bool
+	clientMu     sync.RWMutex
+	httpClient   *http.Client
+	staticFS     fs.FS
+	pollCtx      context.Context
 
 	mu  sync.RWMutex
 	doc config.Document
@@ -45,20 +47,22 @@ type Server struct {
 }
 
 func newServer(ctx context.Context, configPath string, doc config.Document, staticFS fs.FS, client *http.Client) *Server {
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+	s := &Server{
+		configPath:   configPath,
+		customClient: client != nil,
+		httpClient:   client,
+		staticFS:     staticFS,
+		pollCtx:      ctx,
+		doc:          doc,
+		statuses:     map[string]LinkStatus{},
+		nextPoll:     map[string]time.Time{},
+		lastTarget:   map[string]string{},
+		inFlight:     map[string]uint64{},
 	}
-	return &Server{
-		configPath: configPath,
-		httpClient: client,
-		staticFS:   staticFS,
-		pollCtx:    ctx,
-		doc:        doc,
-		statuses:   map[string]LinkStatus{},
-		nextPoll:   map[string]time.Time{},
-		lastTarget: map[string]string{},
-		inFlight:   map[string]uint64{},
+	if s.httpClient == nil {
+		s.httpClient = buildHTTPClient(s.caDir())
 	}
+	return s
 }
 
 func envOr(key, fallback string) string {
@@ -155,7 +159,9 @@ func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.doc = next
 	s.mu.Unlock()
+	s.reloadHTTPClient()
 	s.refreshPolling()
+	s.repollAll()
 	writeJSON(w, http.StatusOK, next)
 }
 
@@ -200,12 +206,13 @@ type pollTask struct {
 }
 
 func (s *Server) checkURL(ctx context.Context, target string) bool {
+	client := s.getHTTPClient()
 	doRequest := func(method string) (int, error) {
 		req, err := http.NewRequestWithContext(ctx, method, target, nil)
 		if err != nil {
 			return 0, err
 		}
-		resp, err := s.httpClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return 0, err
 		}
@@ -354,6 +361,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/reload", s.reloadConfig)
 	mux.HandleFunc("GET /api/export", s.exportConfig)
 	mux.HandleFunc("GET /api/status", s.statusConfig)
+	mux.HandleFunc("GET /api/certs", s.listCerts)
+	mux.HandleFunc("POST /api/certs", s.uploadCert)
+	mux.HandleFunc("DELETE /api/certs/{name}", s.deleteCert)
 
 	fileServer := http.FileServer(http.FS(s.staticFS))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

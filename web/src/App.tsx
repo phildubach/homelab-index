@@ -33,6 +33,12 @@ interface LinkStatus {
   checked?: string
 }
 
+interface CertInfo {
+  name: string
+  subject: string
+  not_after: string
+}
+
 type MdiMap = Record<string, string>
 
 let cachedMdi: MdiMap | null = null
@@ -242,14 +248,19 @@ function SettingsDialog({
   config,
   onClose,
   onSave,
+  onCertsChanged,
 }: {
   config: Config
   onClose: () => void
   onSave: (updates: { title: string; poll_interval: number; rootName: string }) => void
+  onCertsChanged: () => void
 }) {
   const [title, setTitle] = useState(config.title)
   const [pollInterval, setPollInterval] = useState(String(config.poll_interval || 60))
   const [rootName, setRootName] = useState(config.root.name)
+  const [certs, setCerts] = useState<CertInfo[]>([])
+  const [certError, setCertError] = useState('')
+  const [certBusy, setCertBusy] = useState(false)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -258,6 +269,55 @@ function SettingsDialog({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/certs')
+      .then(response => response.ok ? response.json() : [])
+      .then((data: CertInfo[]) => { if (active) setCerts(Array.isArray(data) ? data : []) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  const uploadCert = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setCertBusy(true)
+    setCertError('')
+    try {
+      const response = await fetch(`/api/certs?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-pem-file' },
+        body: await file.text(),
+      })
+      const body = await readJSON(response)
+      if (!response.ok) throw new Error(errorMessage(body, `Upload failed (HTTP ${response.status})`))
+      setCerts(Array.isArray(body) ? body as CertInfo[] : [])
+      onCertsChanged()
+    } catch (err) {
+      setCertError(err instanceof Error ? err.message : 'Upload failed')
+    } finally {
+      setCertBusy(false)
+    }
+  }
+
+  const removeCert = async (name: string) => {
+    if (!confirm(`Remove CA certificate “${name}”?`)) return
+    setCertBusy(true)
+    setCertError('')
+    try {
+      const response = await fetch(`/api/certs/${encodeURIComponent(name)}`, { method: 'DELETE' })
+      const body = await readJSON(response)
+      if (!response.ok) throw new Error(errorMessage(body, `Remove failed (HTTP ${response.status})`))
+      setCerts(Array.isArray(body) ? body as CertInfo[] : [])
+      onCertsChanged()
+    } catch (err) {
+      setCertError(err instanceof Error ? err.message : 'Remove failed')
+    } finally {
+      setCertBusy(false)
+    }
+  }
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -275,6 +335,36 @@ function SettingsDialog({
         <label>Title<input required value={title} onChange={event => setTitle(event.target.value)} /></label>
         <label>Root breadcrumb label <span className="field-help">Shown in category breadcrumbs</span><input required value={rootName} onChange={event => setRootName(event.target.value)} /></label>
         <label>Default poll interval (seconds) <span className="field-help">Used by checked links without a custom interval</span><input type="number" min="1" required value={pollInterval} onChange={event => setPollInterval(event.target.value)} /></label>
+
+        <div className="ca-section">
+          <div className="ca-header">
+            <div>
+              <strong>Trusted CA certificates</strong>
+              <p className="field-help">PEM .crt/.pem files trusted for HTTPS health checks</p>
+            </div>
+            <label className="ca-upload">
+              {certBusy ? 'Uploading…' : 'Upload CA'}
+              <input type="file" accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file" disabled={certBusy} onChange={uploadCert} />
+            </label>
+          </div>
+          {certs.length > 0 ? (
+            <ul className="ca-list">
+              {certs.map(cert => (
+                <li key={cert.name}>
+                  <div className="ca-info">
+                    <strong>{cert.name}</strong>
+                    <span>{cert.subject}{cert.not_after ? ` · Expires ${cert.not_after.slice(0, 10)}` : ''}</span>
+                  </div>
+                  <button type="button" className="ca-remove" disabled={certBusy} onClick={() => removeCert(cert.name)}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="field-help">No custom CA certificates loaded.</p>
+          )}
+          {certError && <p className="ca-error" role="alert">{certError}</p>}
+        </div>
+
         <div className="dialog-actions">
           <button type="button" className="secondary" onClick={onClose}>Cancel</button>
           <button type="submit">Save</button>
@@ -284,12 +374,19 @@ function SettingsDialog({
   )
 }
 
-async function readJSON(response: Response): Promise<Record<string, unknown>> {
+async function readJSON(response: Response): Promise<unknown> {
   try {
-    return await response.json() as Record<string, unknown>
+    return await response.json()
   } catch {
     return {}
   }
+}
+
+function errorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'error' in body && typeof (body as { error: unknown }).error === 'string') {
+    return (body as { error: string }).error
+  }
+  return fallback
 }
 
 function App() {
@@ -379,9 +476,9 @@ function App() {
       body: JSON.stringify(next),
     })
     const body = await readJSON(response)
-    if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `Save failed (HTTP ${response.status})`)
+    if (!response.ok) throw new Error(errorMessage(body, `Save failed (HTTP ${response.status})`))
     setError('')
-    setConfig(body as unknown as Config)
+    setConfig(body as Config)
   }
 
   const importYaml = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -395,9 +492,9 @@ function App() {
         body: await file.text(),
       })
       const body = await readJSON(response)
-      if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `Import failed (HTTP ${response.status})`)
+      if (!response.ok) throw new Error(errorMessage(body, `Import failed (HTTP ${response.status})`))
       setError('')
-      setConfig(body as unknown as Config)
+      setConfig(body as Config)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed')
     }
@@ -407,9 +504,9 @@ function App() {
     try {
       const response = await fetch('/api/reload', { method: 'POST' })
       const body = await readJSON(response)
-      if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `Reload failed (HTTP ${response.status})`)
+      if (!response.ok) throw new Error(errorMessage(body, `Reload failed (HTTP ${response.status})`))
       setError('')
-      setConfig(body as unknown as Config)
+      setConfig(body as Config)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reload failed')
     }
@@ -662,6 +759,14 @@ function App() {
         <SettingsDialog
           config={config}
           onClose={() => setSettingsOpen(false)}
+          onCertsChanged={() => {
+            window.setTimeout(() => {
+              fetch('/api/status')
+                .then(response => response.ok ? response.json() : {})
+                .then(setStatuses)
+                .catch(() => {})
+            }, 1500)
+          }}
           onSave={({ title, poll_interval, rootName }) => {
             save({ ...config, title, poll_interval, root: { ...config.root, name: rootName } })
               .then(() => setSettingsOpen(false))
