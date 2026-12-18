@@ -47,6 +47,8 @@ func TestNormalizeDefaultsAndTrims(t *testing.T) {
 					URL:         "  http://192.168.1.1  ",
 					Icon:        "  mdi:router-network  ",
 					HealthURL:   "http://should-be-cleared",
+					HealthMatch: `"should-be-cleared"`,
+					MatchIcon:   "mdi:should-be-cleared",
 					PollInterval: 10,
 				},
 			},
@@ -64,7 +66,7 @@ func TestNormalizeDefaultsAndTrims(t *testing.T) {
 		t.Fatalf("unexpected root normalization: %+v", normalized)
 	}
 	item := normalized.Root.Items[0]
-	if item.URL != "http://192.168.1.1" || item.HealthURL != "" || item.PollInterval != 0 {
+	if item.URL != "http://192.168.1.1" || item.HealthURL != "" || item.HealthMatch != "" || item.MatchIcon != "" || item.PollInterval != 0 {
 		t.Fatalf("unexpected link normalization: %+v", item)
 	}
 }
@@ -122,6 +124,45 @@ func TestValidateRejectsInvalidURLsAndValues(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestHealthMatchValidatesAndRoundTrips(t *testing.T) {
+	doc := Document{
+		Title: "Lab", Theme: DefaultTheme, PollInterval: 60,
+		Root: Category{ID: "home", Name: "Home", Items: []Item{
+			{Type: "link_checked", ID: "plug", Name: "Plug", URL: "http://192.168.1.50", HealthURL: "http://192.168.1.50/cm?cmnd=Power", HealthMatch: `"POWER"\s*:\s*"ON"`, MatchIcon: "mdi:lightbulb"},
+		}},
+	}
+	normalized := Normalize(doc)
+	if err := Validate(normalized); err != nil {
+		t.Fatalf("expected valid document, got: %v", err)
+	}
+	data, err := Marshal(normalized)
+	if err != nil {
+		t.Fatalf("Marshal failed: %v", err)
+	}
+	loaded, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if got := loaded.Root.Items[0].HealthMatch; got != `"POWER"\s*:\s*"ON"` {
+		t.Fatalf("health_match did not round-trip: %q", got)
+	}
+	if got := loaded.Root.Items[0].MatchIcon; got != "mdi:lightbulb" {
+		t.Fatalf("match_icon did not round-trip: %q", got)
+	}
+
+	invalid := normalized
+	invalid.Root.Items[0].HealthMatch = `"POWER(`
+	if err := Validate(invalid); err == nil || !strings.Contains(err.Error(), "invalid health_match") {
+		t.Fatalf("expected invalid health_match error, got %v", err)
+	}
+
+	orphan := normalized
+	orphan.Root.Items[0].HealthMatch = ""
+	if err := Validate(orphan); err == nil || !strings.Contains(err.Error(), "match_icon without health_match") {
+		t.Fatalf("expected match_icon-without-health_match error, got %v", err)
 	}
 }
 

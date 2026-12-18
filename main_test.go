@@ -194,6 +194,84 @@ func TestCheckURLFallsBackFromHeadToGet(t *testing.T) {
 	}
 }
 
+func TestHealthMatchReportsOnOffAndUnreachable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	newDoc := func(url, match string) config.Document {
+		return config.Normalize(config.Document{
+			Title: "Lab", Theme: "catppuccin-mocha", PollInterval: 60,
+			Root: config.Category{
+				Name: "Home",
+				Items: []config.Item{
+					{Type: "link_checked", Name: "Plug", URL: url, HealthURL: url, HealthMatch: match},
+				},
+			},
+		})
+	}
+
+	waitStatus := func(t *testing.T, srv *Server, id string) LinkStatus {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			srv.statusMu.RLock()
+			st, ok := srv.statuses[id]
+			srv.statusMu.RUnlock()
+			if ok {
+				return st
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("expected a status for %q", id)
+		return LinkStatus{}
+	}
+
+	t.Run("on", func(t *testing.T) {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"STATUS":10,"POWER":"ON"}`))
+		}))
+		defer target.Close()
+
+		srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), newDoc(target.URL, `"POWER"\s*:\s*"ON"`), testStaticFS(), target.Client())
+		srv.refreshPolling()
+		st := waitStatus(t, srv, "plug")
+		if !st.Healthy || st.On == nil || !*st.On {
+			t.Fatalf("expected healthy+on, got %+v", st)
+		}
+	})
+
+	t.Run("off", func(t *testing.T) {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"STATUS":10,"POWER":"OFF"}`))
+		}))
+		defer target.Close()
+
+		srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), newDoc(target.URL, `"POWER"\s*:\s*"ON"`), testStaticFS(), target.Client())
+		srv.refreshPolling()
+		st := waitStatus(t, srv, "plug")
+		if !st.Healthy || st.On == nil || *st.On {
+			t.Fatalf("expected healthy+off, got %+v", st)
+		}
+		body, err := json.Marshal(st)
+		if err != nil || !strings.Contains(string(body), `"on":false`) {
+			t.Fatalf("expected on:false in JSON, got %s (err %v)", body, err)
+		}
+	})
+
+	t.Run("unreachable", func(t *testing.T) {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		targetURL := target.URL
+		target.Close()
+
+		srv := newServer(ctx, filepath.Join(t.TempDir(), "index.yaml"), newDoc(targetURL, `"POWER"`), testStaticFS(), nil)
+		srv.refreshPolling()
+		st := waitStatus(t, srv, "plug")
+		if st.Healthy || st.On != nil {
+			t.Fatalf("expected unreachable (healthy=false, on=nil), got %+v", st)
+		}
+	})
+}
+
 func TestCustomCACertificateUploadAndDelete(t *testing.T) {
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

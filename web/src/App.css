@@ -649,10 +649,9 @@ main {
   font-size: .82rem;
 }
 
-.icon-picker {
+.icon-field {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
 .icon-options {
@@ -844,10 +843,6 @@ main {
 
   .editing .card {
     min-height: 144px;
-  }
-
-  .icon-picker {
-    grid-template-columns: 1fr;
   }
 
   .icon-options {

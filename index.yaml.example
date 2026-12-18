@@ -19,9 +19,13 @@ root:
       name: Tasmota
       icon: mdi:lightbulb
       items:
-        - type: link
+        - type: link_checked
           name: Kitchen Outlet
           url: http://192.168.1.50
+          icon: mdi:lightbulb-outline
+          health_url: http://192.168.1.50/cm?cmnd=Power
+          health_match: '"POWER"\s*:\s*"ON"'
+          match_icon: mdi:lightbulb
           description: Kitchen bench outlet
 
         - type: link

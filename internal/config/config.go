@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -30,6 +31,8 @@ type Item struct {
 	Icon         string `yaml:"icon,omitempty" json:"icon,omitempty"`
 	Description  string `yaml:"description,omitempty" json:"description,omitempty"`
 	HealthURL    string `yaml:"health_url,omitempty" json:"health_url,omitempty"`
+	HealthMatch  string `yaml:"health_match,omitempty" json:"health_match,omitempty"`
+	MatchIcon    string `yaml:"match_icon,omitempty" json:"match_icon,omitempty"`
 	PollInterval int    `yaml:"poll_interval,omitempty" json:"poll_interval,omitempty"`
 	Items        []Item `yaml:"items,omitempty" json:"items,omitempty"`
 }
@@ -128,6 +131,8 @@ func Normalize(doc Document) Document {
 			item.Icon = strings.TrimSpace(item.Icon)
 			item.Description = strings.TrimSpace(item.Description)
 			item.HealthURL = strings.TrimSpace(item.HealthURL)
+			item.HealthMatch = strings.TrimSpace(item.HealthMatch)
+			item.MatchIcon = strings.TrimSpace(item.MatchIcon)
 			item.ID = allocateID(nameID(item.Name))
 
 			switch item.Type {
@@ -135,10 +140,14 @@ func Normalize(doc Document) Document {
 				item.URL = ""
 				item.Description = ""
 				item.HealthURL = ""
+				item.HealthMatch = ""
+				item.MatchIcon = ""
 				item.PollInterval = 0
 				walk(item.Items)
 			case "link":
 				item.HealthURL = ""
+				item.HealthMatch = ""
+				item.MatchIcon = ""
 				item.PollInterval = 0
 				item.Items = nil
 			case "link_checked":
@@ -227,6 +236,14 @@ func Validate(doc Document) error {
 					if err := validateHTTPURL(item.HealthURL); err != nil {
 						return fmt.Errorf("link %q has invalid health_url %q: %w", item.Name, item.HealthURL, err)
 					}
+				}
+				if item.Type == "link_checked" && strings.TrimSpace(item.HealthMatch) != "" {
+					if _, err := regexp.Compile(item.HealthMatch); err != nil {
+						return fmt.Errorf("link %q has invalid health_match %q: %w", item.Name, item.HealthMatch, err)
+					}
+				}
+				if item.Type == "link_checked" && strings.TrimSpace(item.MatchIcon) != "" && strings.TrimSpace(item.HealthMatch) == "" {
+					return fmt.Errorf("link %q has match_icon without health_match", item.Name)
 				}
 				if item.PollInterval < 0 {
 					return fmt.Errorf("link %q has a negative poll_interval", item.Name)

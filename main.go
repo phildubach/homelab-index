@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,7 @@ var embeddedFiles embed.FS
 type LinkStatus struct {
 	Healthy bool      `json:"healthy"`
 	Checked time.Time `json:"checked"`
+	On      *bool     `json:"on,omitempty"`
 }
 
 type Server struct {
@@ -42,6 +44,7 @@ type Server struct {
 	statuses   map[string]LinkStatus
 	nextPoll   map[string]time.Time
 	lastTarget map[string]string
+	lastMatch  map[string]string
 	inFlight   map[string]uint64
 	pollSeq    uint64
 }
@@ -57,6 +60,7 @@ func newServer(ctx context.Context, configPath string, doc config.Document, stat
 		statuses:     map[string]LinkStatus{},
 		nextPoll:     map[string]time.Time{},
 		lastTarget:   map[string]string{},
+		lastMatch:    map[string]string{},
 		inFlight:     map[string]uint64{},
 	}
 	if s.httpClient == nil {
@@ -201,8 +205,40 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request) {
 type pollTask struct {
 	item            config.Item
 	target          string
+	match           *regexp.Regexp
 	defaultInterval int
 	seq             uint64
+}
+
+// compileHealthMatch returns nil for an empty pattern; config validation
+// rejects malformed patterns at save/load, so a compile error is unreachable.
+func compileHealthMatch(pattern string) *regexp.Regexp {
+	if strings.TrimSpace(pattern) == "" {
+		return nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// fetchBody GETs target and returns up to 4KB of the response body.
+func (s *Server) fetchBody(ctx context.Context, target string) (string, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return "", false
+	}
+	resp, err := s.getHTTPClient().Do(req)
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return "", false
+	}
+	return string(body), true
 }
 
 func (s *Server) checkURL(ctx context.Context, target string) bool {
@@ -235,7 +271,17 @@ func (s *Server) checkURL(ctx context.Context, target string) bool {
 }
 
 func (s *Server) runPollTask(task pollTask) {
-	healthy := s.checkURL(s.pollCtx, task.target)
+	var status LinkStatus
+	if task.match != nil {
+		if body, ok := s.fetchBody(s.pollCtx, task.target); ok {
+			on := task.match.MatchString(body)
+			status = LinkStatus{Healthy: true, On: &on}
+		} else {
+			status = LinkStatus{Healthy: false}
+		}
+	} else {
+		status = LinkStatus{Healthy: s.checkURL(s.pollCtx, task.target)}
+	}
 	now := time.Now()
 	interval := task.item.PollInterval
 	if interval <= 0 {
@@ -250,7 +296,8 @@ func (s *Server) runPollTask(task pollTask) {
 		delete(s.inFlight, task.item.ID)
 	}
 	if s.pollCtx.Err() == nil && s.lastTarget[task.item.ID] == task.target {
-		s.statuses[task.item.ID] = LinkStatus{Healthy: healthy, Checked: now}
+		status.Checked = now
+		s.statuses[task.item.ID] = status
 		s.nextPoll[task.item.ID] = now.Add(time.Duration(interval) * time.Second)
 	}
 	s.statusMu.Unlock()
@@ -274,6 +321,7 @@ func (s *Server) refreshPolling() {
 	for id := range s.lastTarget {
 		if _, ok := active[id]; !ok {
 			delete(s.lastTarget, id)
+			delete(s.lastMatch, id)
 			delete(s.statuses, id)
 			delete(s.nextPoll, id)
 			delete(s.inFlight, id)
@@ -281,9 +329,12 @@ func (s *Server) refreshPolling() {
 	}
 	for _, item := range items {
 		target := effectiveHealthURL(item)
+		matchPattern := item.HealthMatch
 		prevTarget, hadTarget := s.lastTarget[item.ID]
-		if !hadTarget || prevTarget != target {
+		prevMatch := s.lastMatch[item.ID]
+		if !hadTarget || prevTarget != target || prevMatch != matchPattern {
 			s.lastTarget[item.ID] = target
+			s.lastMatch[item.ID] = matchPattern
 			delete(s.statuses, item.ID)
 			delete(s.nextPoll, item.ID)
 			s.pollSeq++
@@ -292,6 +343,7 @@ func (s *Server) refreshPolling() {
 			tasks = append(tasks, pollTask{
 				item:            item,
 				target:          target,
+				match:           compileHealthMatch(matchPattern),
 				defaultInterval: current.PollInterval,
 				seq:             seq,
 			})
@@ -328,6 +380,7 @@ func (s *Server) pollDue(now time.Time) {
 			tasks = append(tasks, pollTask{
 				item:            item,
 				target:          target,
+				match:           compileHealthMatch(item.HealthMatch),
 				defaultInterval: current.PollInterval,
 				seq:             seq,
 			})

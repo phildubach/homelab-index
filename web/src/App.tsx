@@ -10,6 +10,8 @@ interface Item {
   icon?: string
   description?: string
   health_url?: string
+  health_match?: string
+  match_icon?: string
   poll_interval?: number
   items?: Item[]
 }
@@ -31,6 +33,7 @@ interface Config {
 interface LinkStatus {
   healthy: boolean
   checked?: string
+  on?: boolean
 }
 
 interface CertInfo {
@@ -102,6 +105,49 @@ function Mdi({ icons, name, size = 1.25 }: { icons: MdiMap | null; name?: string
     : null
 }
 
+function IconField({ label, help, value, onChange, icons, placeholder }: {
+  label: string
+  help?: string
+  value: string
+  onChange: (value: string) => void
+  icons: MdiMap | null
+  placeholder?: string
+}) {
+  const [typing, setTyping] = useState(false)
+  const query = value.toLowerCase().trim().replace(/^mdi:/, '')
+  const matches = useMemo(() => {
+    if (!typing || !query) return []
+    return getMdiCatalog(icons).filter(entry => entry.includes(query)).slice(0, 36)
+  }, [icons, query, typing])
+
+  return (
+    <div className="icon-field">
+      <label>
+        {label}
+        {help ? <span className="field-help">{help}</span> : null}
+        <input
+          value={value}
+          placeholder={placeholder}
+          onChange={event => { onChange(event.target.value); setTyping(true) }}
+          onFocus={() => setTyping(false)}
+          onBlur={() => setTyping(false)}
+        />
+      </label>
+      {typing && query !== '' && (
+        <div className="icon-options">
+          {matches.map(match => (
+            <button type="button" key={match} title={`mdi:${match}`} className={value === `mdi:${match}` ? 'selected' : ''} onMouseDown={event => event.preventDefault()} onClick={() => { onChange(`mdi:${match}`); setTyping(false) }}>
+              <Mdi icons={icons} name={`mdi:${match}`} size={1.15} />
+              <span>{match}</span>
+            </button>
+          ))}
+          {matches.length === 0 && <span className="no-icons">No matching icons</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function findCategory(root: Category, id: string, trail: Category[] = []): { category: Category; trail: Category[] } | null {
   if (root.id === id) return { category: root, trail }
   for (const item of root.items || []) {
@@ -121,10 +167,12 @@ function collectSearch(items: Item[], categoryName: string, categoryId: string, 
   }
 }
 
-function CardIcon({ item, icons, status }: { item: Item | Category; icons: MdiMap | null; status?: boolean }) {
-  const path = getMdiPath(icons, item.icon)
+function CardIcon({ item, icons, status, relayOn }: { item: Item | Category; icons: MdiMap | null; status?: boolean; relayOn?: boolean }) {
+  const iconName = relayOn === true && 'match_icon' in item && item.match_icon ? item.match_icon : item.icon
+  const path = getMdiPath(icons, iconName)
   const statusClass = status === true ? ' healthy' : status === false ? ' unhealthy' : ''
   const statusLabel = status === true ? 'Healthy' : status === false ? 'Unhealthy' : undefined
+  const relayLabel = relayOn === true ? 'On' : relayOn === false ? 'Off' : undefined
 
   return (
     <div className={`card-icon${statusClass}`} title={statusLabel}>
@@ -132,6 +180,7 @@ function CardIcon({ item, icons, status }: { item: Item | Category; icons: MdiMa
         ? <svg viewBox="0 0 24 24" width={1.45 * 24} height={1.45 * 24} aria-hidden="true"><path fill="currentColor" d={path} /></svg>
         : <span aria-hidden="true">{item.name.charAt(0).toUpperCase()}</span>}
       {statusLabel && <span className="sr-only">({statusLabel})</span>}
+      {relayLabel && <span className="sr-only">({relayLabel})</span>}
     </div>
   )
 }
@@ -168,8 +217,9 @@ function ItemDialog({
   const [description, setDescription] = useState(item?.description || '')
   const [checked, setChecked] = useState(item?.type === 'link_checked')
   const [healthUrl, setHealthUrl] = useState(item?.health_url || '')
+  const [healthMatch, setHealthMatch] = useState(item?.health_match || '')
+  const [matchIcon, setMatchIcon] = useState(item?.match_icon || '')
   const [pollInterval, setPollInterval] = useState(item?.poll_interval ? String(item.poll_interval) : '')
-  const [iconSearch, setIconSearch] = useState('')
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -178,12 +228,6 @@ function ItemDialog({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
-
-  const iconMatches = useMemo(() => {
-    const query = iconSearch.toLowerCase().trim().replace(/^mdi:/, '')
-    if (!query) return []
-    return getMdiCatalog(icons).filter(entry => entry.includes(query)).slice(0, 36)
-  }, [icons, iconSearch])
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -197,6 +241,8 @@ function ItemDialog({
       icon: icon.trim() || undefined,
       description: type === 'category' ? undefined : description.trim() || undefined,
       health_url: finalType === 'link_checked' ? healthUrl.trim() || undefined : undefined,
+      health_match: finalType === 'link_checked' ? healthMatch.trim() || undefined : undefined,
+      match_icon: finalType === 'link_checked' && healthMatch.trim() ? matchIcon.trim() || undefined : undefined,
       poll_interval: finalType === 'link_checked' ? parsedPoll : undefined,
       items: type === 'category' ? item?.items || [] : undefined,
     })
@@ -215,26 +261,16 @@ function ItemDialog({
             {checked && (
               <>
                 <label>Health URL <span className="field-help">Optional; defaults to URL</span><input type="url" value={healthUrl} onChange={event => setHealthUrl(event.target.value)} placeholder="http://192.168.1.10/health" /></label>
+                <label>Health match <span className="field-help">Optional; regexp the response must match to show an on state</span><input value={healthMatch} onChange={event => setHealthMatch(event.target.value)} placeholder='"POWER"\s*:\s*"ON"' /></label>
+                {healthMatch.trim() !== '' && (
+                  <IconField label="Match icon" help="Optional; icon shown instead of the item icon when the match succeeds" value={matchIcon} onChange={setMatchIcon} icons={icons} placeholder="mdi:lightbulb" />
+                )}
                 <label>Poll interval (seconds) <span className="field-help">Optional; defaults to {defaultPollInterval}s</span><input type="number" min="1" value={pollInterval} onChange={event => setPollInterval(event.target.value)} placeholder={String(defaultPollInterval)} /></label>
               </>
             )}
           </>
         )}
-        <div className="icon-picker">
-          <label>Icon<input value={icon} onChange={event => setIcon(event.target.value)} placeholder="mdi:router-network" /></label>
-          <label>Browse icons<input value={iconSearch} onChange={event => setIconSearch(event.target.value)} placeholder="Search icons" /></label>
-          {iconSearch.trim() && (
-            <div className="icon-options">
-              {iconMatches.map(match => (
-                <button type="button" key={match} title={`mdi:${match}`} className={icon === `mdi:${match}` ? 'selected' : ''} onClick={() => { setIcon(`mdi:${match}`); setIconSearch('') }}>
-                  <Mdi icons={icons} name={`mdi:${match}`} size={1.15} />
-                  <span>{match}</span>
-                </button>
-              ))}
-              {iconMatches.length === 0 && <span className="no-icons">No matching icons</span>}
-            </div>
-          )}
-        </div>
+        <IconField label="Icon" value={icon} onChange={setIcon} icons={icons} placeholder="mdi:router-network" />
         <div className="dialog-actions">
           <button type="button" className="secondary" onClick={onClose}>Cancel</button>
           <button type="submit">Save</button>
@@ -571,6 +607,7 @@ function App() {
   }
 
   const healthStatus = (item: Item) => item.type === 'link_checked' ? statuses[item.id]?.healthy : undefined
+  const relayState = (item: Item) => item.type === 'link_checked' ? statuses[item.id]?.on : undefined
 
   return (
     <div className={editing ? 'app editing' : 'app'}>
@@ -665,7 +702,7 @@ function App() {
             <div className="grid">
               {searchResults.map(({ item, categoryName }) => item.type === 'link' || item.type === 'link_checked' ? (
                 <a className="card card-link link-card" href={item.url} key={item.id}>
-                  <CardIcon item={item} icons={icons} status={healthStatus(item)} />
+                  <CardIcon item={item} icons={icons} status={healthStatus(item)} relayOn={relayState(item)} />
                   <CardText item={item} subtitle={categoryName} />
                 </a>
               ) : (
@@ -705,7 +742,7 @@ function App() {
                   <article className={item.type === 'category' ? 'card category-card' : 'card link-card'} key={item.id}>
                     {(item.type === 'link' || item.type === 'link_checked') && !editing ? (
                       <a className="card-main" href={item.url}>
-                        <CardIcon item={item} icons={icons} status={healthStatus(item)} />
+                        <CardIcon item={item} icons={icons} status={healthStatus(item)} relayOn={relayState(item)} />
                         <CardText item={item} />
                       </a>
                     ) : (
@@ -713,7 +750,7 @@ function App() {
                         className="card-main"
                         onClick={() => item.type === 'category' ? navigate(item.id) : setDialog({ type: item.type, item, index })}
                       >
-                        <CardIcon item={item} icons={icons} status={healthStatus(item)} />
+                        <CardIcon item={item} icons={icons} status={healthStatus(item)} relayOn={relayState(item)} />
                         <CardText item={item} />
                       </button>
                     )}
